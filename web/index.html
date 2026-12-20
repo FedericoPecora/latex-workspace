@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaTeX Workspace</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <strong class="brand">LaTeX Workspace</strong>
+  <button id="repo-name" class="repo-button" title="Open another repository">Open a repository…</button>
+  <select id="branch" title="Branch"></select>
+  <span id="readonly" class="pill" hidden>read-only</span>
+  <button id="refresh" title="Read the branch again from GitHub">Refresh</button>
+  <span id="status" role="status"></span>
+  <span class="spacer"></span>
+  <button id="compile" class="primary" title="Compile (Ctrl+S or Ctrl+Enter)">Compile</button>
+  <button id="commit" disabled title="Commit your changes to GitHub">Commit</button>
+  <button id="settings" title="Settings">Settings</button>
+</header>
+
+<main>
+  <aside id="files">
+    <div class="toolbar">
+      <span>Files</span>
+      <span class="spacer"></span>
+      <button id="new-file" title="New file">New</button>
+      <label class="button" title="Upload files">Upload<input id="upload" type="file" multiple hidden></label>
+      <button id="delete-file" title="Delete the open file">Delete</button>
+    </div>
+    <div id="tree"></div>
+  </aside>
+  <div id="split-left" class="splitter"></div>
+  <section id="editor">
+    <div class="toolbar"><span id="path"></span></div>
+    <div id="editor-body"></div>
+  </section>
+  <div id="split-right" class="splitter"></div>
+  <section id="preview">
+    <div class="toolbar">
+      <span id="pages"></span>
+      <span class="spacer"></span>
+      <button id="zoom-out" title="Zoom out">−</button>
+      <button id="zoom-fit" title="Fit width">Fit</button>
+      <button id="zoom-in" title="Zoom in">+</button>
+      <button id="download" title="Download the PDF">Download</button>
+    </div>
+    <div id="pdf"></div>
+    <details id="problems">
+      <summary>Problems: <span id="problems-summary">not compiled yet</span></summary>
+      <div id="problems-list"></div>
+      <details id="log"><summary>Full log</summary><pre id="log-text"></pre></details>
+    </details>
+  </section>
+</main>
+
+<dialog id="login-dialog">
+  <form method="dialog">
+    <h2>Sign in with a GitHub token</h2>
+    <p>This editor reads and commits files with GitHub's API, straight from your browser. It needs a
+      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained personal access token</a>:
+      under <b>Repository access</b> choose the repositories you write in, and under <b>Permissions → Contents</b> choose <b>Read and write</b>.</p>
+    <p>The token is kept in this browser only (its local storage) and sent only to GitHub.</p>
+    <input id="login-token" type="password" placeholder="github_pat_…" autocomplete="off" required>
+    <p id="login-error" class="error"></p>
+    <menu><button id="login-go" class="primary">Sign in</button></menu>
+  </form>
+</dialog>
+
+<dialog id="repo-dialog">
+  <form method="dialog">
+    <h2>Open a repository</h2>
+    <input id="repo-filter" placeholder="Filter, or type owner/name and press Enter" autocomplete="off">
+    <div id="repo-list"></div>
+    <menu><button value="cancel">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="commit-dialog">
+  <form method="dialog">
+    <h2>Commit to GitHub</h2>
+    <div id="commit-files"></div>
+    <label class="check"><input id="commit-pdf" type="checkbox"> <span id="commit-pdf-label">Also commit the built PDF</span></label>
+    <textarea id="commit-message" rows="3" placeholder="What changed"></textarea>
+    <menu><button value="cancel">Cancel</button><button id="commit-go" class="primary">Commit</button></menu>
+  </form>
+</dialog>
+
+<dialog id="settings-dialog">
+  <form method="dialog">
+    <h2>Settings for this repository</h2>
+    <label>Main file <select id="set-main"></select></label>
+    <label>Engine
+      <select id="set-engine">
+        <option value="auto">Automatic (XeLaTeX if the document loads fontspec, else pdfLaTeX)</option>
+        <option value="pdftex">pdfLaTeX</option>
+        <option value="xetex">XeLaTeX</option>
+        <option value="luatex">LuaLaTeX</option>
+      </select>
+    </label>
+    <label class="check"><input id="set-auto" type="checkbox"> Compile automatically when I stop typing</label>
+    <label class="check"><input id="set-shell" type="checkbox"> Allow shell escape (only the commands the browser engine emulates)</label>
+    <h3>GitHub</h3>
+    <p>Signed in as <b id="who"></b>. <button type="button" id="signout" class="link">Sign out</button></p>
+    <label>Replace token <input id="set-token" type="password" placeholder="leave empty to keep the current one" autocomplete="off"></label>
+    <p class="about">Source of this editor, including its changes to the BusyTeX engine (AGPL-3.0):
+      <a href="https://github.com/FedericoPecora/latex-workspace/tree/main/web" target="_blank" rel="noopener">FedericoPecora/latex-workspace</a>.
+      TeX engine: <a href="https://github.com/TeXlyre/texlyre-busytex" target="_blank" rel="noopener">texlyre-busytex</a> (TeX Live 2026).</p>
+    <menu><button value="cancel">Cancel</button><button id="settings-save" class="primary" value="save">Save</button></menu>
+  </form>
+</dialog>
+</body>
+</html>

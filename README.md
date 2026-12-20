@@ -1,5 +1,14 @@
 # latex-workspace
 
+Two ways to write LaTeX without installing TeX on your computer:
+
+- **[web/](web/)**: a LaTeX editor that runs in the browser on top of a GitHub
+  repository: edit, compile (TeX Live 2026 in WebAssembly), see the PDF, commit.
+  Nothing is cloned or installed locally. See [web/README.md](web/README.md).
+- **The Claude Code mod** below, for Claude Code sessions with TeX installed.
+
+## The Claude Code mod
+
 A Claude Code mod for writing LaTeX with Claude. It adds a **LaTeX** side panel that:
 
 - finds the project's main `.tex` file (the one with `\documentclass` and `\begin{document}`);

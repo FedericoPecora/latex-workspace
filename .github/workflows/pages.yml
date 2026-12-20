@@ -1,0 +1,81 @@
+# Builds the browser LaTeX editor (web/) and publishes it with GitHub Pages.
+# One-time setup in the repository: Settings > Pages > Source: GitHub Actions.
+name: Editor site
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  BUSYTEX_VERSION: v1.4.1   # TeX Live 2026 engine and bundles from TeXlyre/texlyre-busytex
+  CTAN_BUDGET_MB: 350       # GitHub Pages caps a site at 1 GB; the engine and bundles take ~530 MB
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install lz4==4.4.5
+      - run: npm ci
+
+      - name: Cache the TeX engine
+        uses: actions/cache@v4
+        with:
+          path: web/assets
+          key: busytex-${{ env.BUSYTEX_VERSION }}
+      - name: Download the TeX engine
+        run: |
+          if [ ! -f assets/busytex/busytex.wasm ]; then
+            mkdir -p assets
+            curl -fsSL "https://github.com/TeXlyre/texlyre-busytex/releases/download/assets-${BUSYTEX_VERSION}/busytex-assets.tar.gz" | tar -xz -C assets
+          fi
+          ls assets/busytex
+
+      - name: Download extra TeX Live packages from CTAN
+        run: python tools/fetch_ctan.py --packages texlive/packages.txt --out ctan --budget-mb "$CTAN_BUDGET_MB"
+
+      - name: Lay out the engine and the on-demand TeX Live tree
+        run: python tools/build_texlive.py --assets assets/busytex --out site --extra ctan
+
+      - name: Build the editor
+        run: node build.mjs site
+
+      - name: Check the site size
+        run: |
+          size=$(du -sm site | cut -f1)
+          echo "Site: ${size} MB" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt 990 ]; then echo "::error::The site is over GitHub Pages' 1 GB limit; lower CTAN_BUDGET_MB or trim texlive/packages.txt"; exit 1; fi
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

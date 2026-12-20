@@ -1,0 +1,45 @@
+# TeX Live packages the editor can load beyond its built-in bundles, which
+# already hold LaTeX, latex-recommended, latex-extra, the recommended fonts,
+# XeTeX and LuaTeX. Name packages or whole collections (see
+# https://ctan.org/pkg/<name> or `tlmgr info`), one per line, most wanted first.
+# The site is capped at 1 GB by GitHub Pages, so packages are added in this
+# order until the budget in .github/workflows/pages.yml is used; the build's
+# summary lists any left out. Push a change here and the site rebuilds.
+
+# Popular fonts (all of collection-fontsextra is too big for the site)
+fourier
+fontawesome
+fontawesome5
+libertine
+libertinus
+libertinus-fonts
+newtx
+newpx
+stix2-otf
+stix2-type1
+sourcesanspro
+sourceserifpro
+sourcecodepro
+inconsolata
+roboto
+opensans
+ebgaramond
+cabin
+lato
+fira
+cm-unicode
+mathpazo
+mathdesign
+kpfonts
+fontaxes
+mweights
+
+# Whole collections
+collection-mathscience
+collection-pictures
+collection-plaingeneric
+collection-bibtexextra
+collection-games
+collection-humanities
+collection-publishers
+collection-langeuropean
