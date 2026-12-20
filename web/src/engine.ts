@@ -8,7 +8,7 @@ export interface CompileInput {
   biber: boolean | null;
   shellEscape: boolean;
 }
-export interface CompileResult { ok: boolean; pdf: Uint8Array | null; log: string; transcript: string; ms: number }
+export interface CompileResult { ok: boolean; pdf: Uint8Array | null; synctex: Uint8Array | null; log: string; transcript: string; ms: number }
 
 const base = new URL('engine/', location.href).href;
 const tl = new URL('tl/', location.href).href;
@@ -86,7 +86,7 @@ export class Engine {
     const ms = performance.now() - t0;
     if (data.exception) {
       this.reset(); // a crashed module is not reused
-      return { ok: false, pdf: null, log: data.exception, transcript: transcript.join('\n'), ms };
+      return { ok: false, pdf: null, synctex: null, log: data.exception, transcript: transcript.join('\n'), ms };
     }
     const logs: any[] = data.logs || [];
     const tex = logs.filter(l => /^(pdf|xe|lua|luahb)latex /.test(l.cmd || ''));
@@ -102,6 +102,6 @@ export class Engine {
     }
     const extra = logs.filter(l => l.exit_code !== 0 && !/latex /.test(l.cmd || ''))
       .map(l => `\n\n==== ${l.cmd} (exit ${l.exit_code})\n${l.log || l.stdout || ''}\n${l.stderr || ''}`).join('');
-    return { ok: (data.exit_code ?? 1) === 0 && !!pdf, pdf, log: log + extra, transcript: transcript.join('\n'), ms };
+    return { ok: (data.exit_code ?? 1) === 0 && !!pdf, pdf, synctex: data.synctex && data.synctex.length ? data.synctex : null, log: log + extra, transcript: transcript.join('\n'), ms };
   }
 }

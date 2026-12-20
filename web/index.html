@@ -18,6 +18,7 @@
   <span class="spacer"></span>
   <button id="compile" class="primary" title="Compile (Ctrl+S or Ctrl+Enter)">Compile</button>
   <button id="commit" disabled title="Commit your changes to GitHub">Commit</button>
+  <button id="assistant-button" title="Show or hide the assistant (Ctrl+J)">Assistant</button>
   <button id="settings" title="Settings">Settings</button>
 </header>
 
@@ -34,13 +35,13 @@
   </aside>
   <div id="split-left" class="splitter"></div>
   <section id="editor">
-    <div class="toolbar"><span id="path"></span></div>
+    <div class="toolbar"><span id="path"></span><span class="spacer"></span><button id="to-pdf" title="Show the cursor's line in the PDF (Ctrl+.)">Show in PDF →</button></div>
     <div id="editor-body"></div>
   </section>
   <div id="split-right" class="splitter"></div>
   <section id="preview">
     <div class="toolbar">
-      <span id="pages"></span>
+      <button id="pdf-back" title="Back to where you were before following a link (Alt+←)" hidden>← Back</button><span id="pages"></span><span class="hint">click a link to follow it · double-click to find the source</span>
       <span class="spacer"></span>
       <button id="zoom-out" title="Zoom out">−</button>
       <button id="zoom-fit" title="Fit width">Fit</button>
@@ -55,6 +56,22 @@
     </details>
   </section>
 </main>
+<div id="split-bottom" class="splitter-h"></div>
+<section id="assistant" class="collapsed">
+  <div class="toolbar">
+    <button id="chat-toggle" class="icon" title="Expand (Ctrl+J)">▴</button>
+    <span><b>Assistant</b></span>
+    <select id="chat-model" title="Model"></select>
+    <span class="spacer"></span>
+    <button id="chat-new" title="Start a new conversation">New chat</button>
+  </div>
+  <div id="chat-log"></div>
+  <div id="chat-compose">
+    <textarea id="chat-input" rows="2" placeholder="Ask Claude to change the document, fix the errors, explain something… (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="chat-send" class="primary">Send</button>
+    <button id="chat-stop" hidden>Stop</button>
+  </div>
+</section>
 
 <dialog id="login-dialog">
   <form method="dialog">
@@ -102,6 +119,9 @@
     </label>
     <label class="check"><input id="set-auto" type="checkbox"> Compile automatically when I stop typing</label>
     <label class="check"><input id="set-shell" type="checkbox"> Allow shell escape (only the commands the browser engine emulates)</label>
+    <h3>Assistant</h3>
+    <label>Anthropic API key <input id="set-anthropic" type="password" placeholder="sk-ant-… (kept in this browser only)" autocomplete="off"></label>
+    <p class="about">From the Claude Console (console.anthropic.com → API keys). Usage is billed to that account, separately from a Claude subscription. <button type="button" id="forget-anthropic" class="link">Forget the key</button></p>
     <h3>GitHub</h3>
     <p>Signed in as <b id="who"></b>. <button type="button" id="signout" class="link">Sign out</button></p>
     <label>Replace token <input id="set-token" type="password" placeholder="leave empty to keep the current one" autocomplete="off"></label>

@@ -9,6 +9,9 @@ import { blobs, drafts, prefs, type Draft } from './store';
 import { Engine, type CompileResult } from './engine';
 import { parseLog, type Problem } from './logparse';
 import { PdfView } from './pdfview';
+import { SyncTeX } from './synctex';
+import { AssistantPane } from './assistant';
+import type { AgentHost } from './agent';
 
 // ---------- small DOM helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -43,6 +46,9 @@ const S = {
   main: '',
   openDirs: new Set<string>(prefs.get<string[]>('openDirs', [])),
   lastPdf: null as Uint8Array | null,
+  sync: null as SyncTeX | null,
+  lastResult: null as CompileResult | null,
+  lastError: '',
   problems: [] as Problem[],
   compiling: false,
   pending: false,
@@ -228,6 +234,7 @@ function editorExtensions(path: string): Extension[] {
     keymap.of([
       { key: 'Mod-s', preventDefault: true, run: () => { compile(true); return true; } },
       { key: 'Mod-Enter', preventDefault: true, run: () => { compile(true); return true; } },
+      { key: 'Mod-.', preventDefault: true, run: () => { $('#to-pdf').click(); return true; } },
       indentWithTab,
     ]),
     /\.(tex|sty|cls|bib|dtx|ltx|bbx|cbx|def|fd|clo|cfg|tikz)$/i.test(path) ? StreamLanguage.define(stex) : [],
@@ -314,6 +321,18 @@ function detectDriver(mainText: string): 'pdftex_bibtex8' | 'xetex_bibtex8_dvipd
 
 let mapFile: Promise<Uint8Array> | null = null;
 
+/** Saves drafts still being typed, so a compile or commit sees the latest text. */
+async function flushDrafts() {
+  for (const [p, st] of S.states) if (S.drafts.has(p) || saveTimers.has(p)) {
+    clearTimeout(saveTimers.get(p));
+    saveTimers.delete(p);
+    const t = st.doc.toString();
+    const d = S.drafts.get(p);
+    if (!S.files.has(p)) continue;
+    if (!d || !d.contents || dec.decode(d.contents) !== t) await saveDraft(p, enc.encode(t));
+  }
+}
+
 async function compile(now = false) {
   clearTimeout(compileTimer);
   if (!S.main) { status('No main .tex file found. Pick one in Settings.', 'err'); return; }
@@ -326,12 +345,7 @@ async function compile(now = false) {
   status(`Compiling ${S.main}…`, 'busy');
   $('#compile').classList.add('busy');
   try {
-    // Flush drafts being typed so the compile sees the latest text.
-    for (const [p, st] of S.states) if (S.drafts.has(p) || saveTimers.has(p)) {
-      const t = st.doc.toString();
-      const d = S.drafts.get(p);
-      if (!d || !d.contents || dec.decode(d.contents) !== t) await saveDraft(p, enc.encode(t));
-    }
+    await flushDrafts();
     await prefetch();
     const files = [];
     let biblatex = false;
@@ -352,6 +366,8 @@ async function compile(now = false) {
     const res = await engine.compile({ files, main: S.main, driver: detectDriver(mainText), biber: biblatex ? true : null, shellEscape: repoSettings().shellEscape });
     showResult(res);
   } catch (e) {
+    S.lastResult = null;
+    S.lastError = String((e as Error)?.message || e);
     fail(e);
   } finally {
     clearInterval(tick);
@@ -362,11 +378,14 @@ async function compile(now = false) {
 }
 
 function showResult(r: CompileResult) {
+  S.lastResult = r;
   S.problems = parseLog(r.log, S.main);
   const errors = S.problems.filter(p => p.level === 'error');
   if (r.pdf) {
     S.lastPdf = r.pdf;
     pdf.show(r.pdf).catch(fail);
+    S.sync = null;
+    if (r.synctex) SyncTeX.parse(r.synctex, new Set(S.files.keys())).then(x => { S.sync = x; }).catch(e => console.warn('synctex', e));
   }
   const secs = (r.ms / 1000).toFixed(0);
   if (r.ok) status(`Built in ${secs} s · ${errors.length ? errors.length + ' errors · ' : ''}${S.problems.filter(p => p.level === 'warning').length} warnings`, 'ok');
@@ -424,24 +443,30 @@ async function doCommit() {
   const chosen = [...document.querySelectorAll<HTMLInputElement>('#commit-files input:checked')].map(i => i.value);
   const withPdf = $<HTMLInputElement>('#commit-pdf').checked && !!S.lastPdf;
   saveRepoSettings({ commitPdf: withPdf });
-  const changes: Change[] = chosen.map(p => ({ path: p, contents: S.drafts.get(p)!.contents }));
-  if (withPdf) changes.push({ path: S.main.replace(/\.tex$/i, '.pdf'), contents: S.lastPdf! });
-  if (!changes.length) return;
+  if (!chosen.length && !withPdf) return;
   $<HTMLDialogElement>('#commit-dialog').close();
-  status(`Committing ${changes.length} file${changes.length > 1 ? 's' : ''}…`, 'busy');
   try {
-    const sha = await S.gh!.commit(S.repo, S.branch, S.snap!, changes, message);
-    for (const c of changes) {
-      if (c.contents) await blobs.put(await blobSha(c.contents), c.contents);
-      if (chosen.includes(c.path)) { S.drafts.delete(c.path); await drafts.del(S.repo, S.branch, c.path); }
-    }
+    await commitChanges(chosen, withPdf, message);
     $<HTMLTextAreaElement>('#commit-message').value = '';
-    await refresh();
-    status(`Committed ${sha.slice(0, 7)} to ${S.branch}`, 'ok');
   } catch (e) {
     if (e instanceof GitHubError && e.status === 422) status('The branch has new commits on GitHub. Press Refresh, then commit again.', 'err');
     else fail(e);
   }
+}
+
+/** Commits these drafts (and the PDF) to the branch; returns the new commit's sha. */
+async function commitChanges(paths: string[], withPdf: boolean, message: string): Promise<string> {
+  const changes: Change[] = paths.map(p => ({ path: p, contents: S.drafts.get(p)!.contents }));
+  if (withPdf && S.lastPdf) changes.push({ path: S.main.replace(/\.tex$/i, '.pdf'), contents: S.lastPdf });
+  status(`Committing ${changes.length} file${changes.length > 1 ? 's' : ''}…`, 'busy');
+  const sha = await S.gh!.commit(S.repo, S.branch, S.snap!, changes, message);
+  for (const c of changes) {
+    if (c.contents) await blobs.put(await blobSha(c.contents), c.contents);
+    if (paths.includes(c.path)) { S.drafts.delete(c.path); await drafts.del(S.repo, S.branch, c.path); }
+  }
+  await refresh();
+  status(`Committed ${sha.slice(0, 7)} to ${S.branch}`, 'ok');
+  return sha;
 }
 
 // ---------- file operations ----------
@@ -487,6 +512,111 @@ async function deleteFile() {
   renderTree();
 }
 
+
+// ---------- the assistant's view of the project ----------
+/** Waits until no compile is running or queued. */
+async function compileIdle() {
+  while (S.compiling || S.pending) await new Promise(r => setTimeout(r, 100));
+}
+
+function buildSummary(): string {
+  const r = S.lastResult;
+  if (!r) return S.lastError ? `failed: ${S.lastError}` : 'not compiled yet';
+  const n = (l: Problem['level']) => S.problems.filter(p => p.level === l).length;
+  return `${r.ok ? 'succeeded' : 'FAILED'} (${S.main}), ${n('error')} errors, ${n('warning')} warnings, ${n('badbox')} bad boxes${r.pdf ? '' : ', no PDF'}`;
+}
+
+/** Replaces a file's text the way typing would: one change from the first to the
+ *  last differing character, so the cursor stays put and Ctrl+Z undoes it. */
+function applyText(state: EditorState, text: string) {
+  const old = state.doc.toString();
+  let a = 0;
+  while (a < old.length && a < text.length && old[a] === text[a]) a++;
+  let b = 0;
+  while (b < old.length - a && b < text.length - a && old[old.length - 1 - b] === text[text.length - 1 - b]) b++;
+  return { from: a, to: old.length - b, insert: text.slice(a, text.length - b) };
+}
+
+let pane: AssistantPane;
+const host: AgentHost = {
+  context() {
+    const line = S.open && view?.dom.isConnected ? view.state.doc.lineAt(view.state.selection.main.head).number : null;
+    return { repo: S.repo, branch: S.branch, main: S.main, open: S.open, line, changed: [...S.drafts.keys()].sort(), build: buildSummary() };
+  },
+  listFiles() {
+    const out = [...S.files.values()].map(f => {
+      const d = S.drafts.get(f.path);
+      return { path: f.path, size: d?.contents?.length ?? f.size, state: !f.sha ? 'new' : d ? 'changed' : '' };
+    });
+    for (const d of S.drafts.values()) if (d.contents === null) out.push({ path: d.path, size: 0, state: 'deleted' });
+    return out.sort((a, b) => a.path.localeCompare(b.path));
+  },
+  async readText(path) {
+    if (!S.files.has(path)) return null;
+    if (S.open === path && view?.dom.isConnected) return view.state.doc.toString();
+    const st = S.states.get(path);
+    if (st) return st.doc.toString();
+    const bytes = await contents(path);
+    return isText(path, bytes) ? dec.decode(bytes) : null;
+  },
+  async writeText(path, text) {
+    if (!S.files.has(path)) {
+      S.files.set(path, { path, sha: null, size: 0 });
+      const parts = path.split('/');
+      for (let i = 1; i < parts.length; i++) S.openDirs.add(parts.slice(0, i).join('/'));
+    }
+    S.files.get(path)!.size = enc.encode(text).length;
+    if (S.open === path && view?.dom.isConnected) {
+      view.dispatch({ changes: applyText(view.state, text), userEvent: 'input.assistant' });
+      return; // the update listener saves the draft
+    }
+    const st = S.states.get(path);
+    if (st) { edited(path, st.update({ changes: applyText(st, text) }).state); return; }
+    await saveDraft(path, enc.encode(text));
+  },
+  async deleteFile(path) {
+    if (!S.files.has(path)) throw new Error(`${path}: no such file`);
+    S.files.delete(path);
+    S.states.delete(path);
+    if (S.snap?.entries.some(e => e.path === path)) await saveDraft(path, null);
+    else { S.drafts.delete(path); await drafts.del(S.repo, S.branch, path); updateCommitButton(); }
+    if (S.open === path) { S.open = ''; $('#editor-body').replaceChildren(); $('#path').textContent = ''; }
+    renderTree();
+  },
+  async compile() {
+    clearTimeout(compileTimer);
+    await compileIdle();
+    await compile(true);
+    await compileIdle();
+    const r = S.lastResult;
+    const order = { error: 0, warning: 1, badbox: 2 };
+    const problems = [...S.problems].sort((a, b) => order[a.level] - order[b.level])
+      .map(p => `${p.level} ${p.file}${p.line ? ':' + p.line : ''}: ${p.message}`);
+    const log = r?.log ?? '';
+    return { ok: !!r?.ok, summary: `Build ${buildSummary()}.`, problems, logTail: log.slice(-6000) };
+  },
+  async openFile(path, line) {
+    if (!S.files.has(path)) throw new Error(`${path}: no such file`);
+    await openFile(path, line);
+  },
+  async commit(message, includePdf) {
+    await flushDrafts();
+    const paths = [...S.drafts.keys()].sort();
+    if (!paths.length && !(includePdf && S.lastPdf)) return 'Nothing to commit: there are no changes.';
+    const items = paths.map(p => `${S.drafts.get(p)!.contents === null ? 'delete' : S.files.get(p)?.sha ? 'change' : 'add'} ${p}${conflicted(p) ? ' (changed on GitHub since)' : ''}`);
+    if (includePdf && S.lastPdf) items.push(`add the PDF as ${S.main.replace(/\.tex$/i, '.pdf')}`);
+    const ok = await pane.approve(`Commit to ${S.repo} @ ${S.branch}: “${message.split('\n')[0]}”`, items);
+    if (!ok) return 'The user declined the commit. Nothing was committed.';
+    try {
+      const sha = await commitChanges(paths, includePdf, message);
+      return `Committed ${sha.slice(0, 7)} to ${S.branch}: ${paths.length} file(s)${includePdf ? ' and the PDF' : ''}.`;
+    } catch (e) {
+      if (e instanceof GitHubError && e.status === 422) throw new Error('The branch has new commits on GitHub. The user must press Refresh before committing.');
+      throw e;
+    }
+  },
+};
+
 // ---------- dialogs: sign-in, repository, settings ----------
 async function signIn(token: string) {
   const api = prefs.get<string>('api', 'https://api.github.com');
@@ -530,6 +660,10 @@ function settingsDialog() {
   $<HTMLInputElement>('#set-auto').checked = s.auto;
   $<HTMLInputElement>('#set-shell').checked = s.shellEscape;
   $<HTMLInputElement>('#set-token').value = '';
+  const key = prefs.get<string | null>('anthropicKey', null);
+  $<HTMLInputElement>('#set-anthropic').value = '';
+  $<HTMLInputElement>('#set-anthropic').placeholder = key ? `saved (…${key.slice(-4)}); type to replace` : 'sk-ant-… (kept in this browser only)';
+  $('#forget-anthropic').hidden = !key;
   dlg.showModal();
 }
 
@@ -541,6 +675,8 @@ function applySettings() {
     auto: $<HTMLInputElement>('#set-auto').checked,
     shellEscape: $<HTMLInputElement>('#set-shell').checked,
   });
+  const key = $<HTMLInputElement>('#set-anthropic').value.trim();
+  if (key) prefs.set('anthropicKey', key);
   const token = $<HTMLInputElement>('#set-token').value.trim();
   if (token) signIn(token).catch(fail);
   if (main && main !== S.main) { S.main = main; renderTree(); }
@@ -572,7 +708,26 @@ function splitter(handle: HTMLElement, prop: string, min: number, sign: 1 | -1) 
 // ---------- start ----------
 async function boot() {
   pdf = new PdfView($('#pdf'));
+  pane = new AssistantPane(host);
+  $('#forget-anthropic').onclick = () => { prefs.set('anthropicKey', null); $('#forget-anthropic').hidden = true; $<HTMLInputElement>('#set-anthropic').placeholder = 'sk-ant-… (kept in this browser only)'; };
   pdf.onPages = n => { $('#pages').textContent = `${n} pages`; };
+  pdf.onClick = (page, x, y) => {
+    const hit = S.sync?.toSource(page, x, y);
+    if (hit) openFile(hit.path, hit.line).catch(fail);
+    else status(S.sync ? 'No source line for that spot (it may come from a package).' : 'Compile first to link the PDF to the source.');
+  };
+  pdf.onHistory = can => { $('#pdf-back').hidden = !can; };
+  $('#pdf-back').onclick = () => pdf.back();
+  window.addEventListener('keydown', e => {
+    if (e.altKey && e.key === 'ArrowLeft' && !$('#pdf-back').hidden) { e.preventDefault(); pdf.back(); }
+  });
+  $('#to-pdf').onclick = () => {
+    if (!view || !S.open) return;
+    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    const at = S.sync?.toPdf(S.open, line);
+    if (at) pdf.reveal(at.page, at.x, at.y, at.w, at.h);
+    else status(S.sync ? `Nothing typeset from ${S.open} near line ${line}.` : 'Compile first to link the source to the PDF.');
+  };
   splitter($('#split-left'), '--files-w', 140, 1);
   splitter($('#split-right'), '--pdf-w', 260, -1);
 

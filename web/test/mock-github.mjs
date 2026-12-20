@@ -10,7 +10,7 @@ export function startMock({ site, repoDir, full = 'me/project', port = 8770 }) {
   const blobs = new Map();
   const trees = new Map();
   const commits = new Map();
-  const log = { commits: [], tlFetches: 0 };
+  const log = { commits: [], tlFetches: 0, claude: [] };
   const sha1 = b => crypto.createHash('sha1').update(b).digest('hex');
   const putBlob = bytes => { const s = sha1(Buffer.concat([Buffer.from(`blob ${bytes.length}\0`), bytes])); blobs.set(s, bytes); return s; };
   const putTree = entries => { const s = sha1(Buffer.from(JSON.stringify([...entries]))); trees.set(s, new Map(entries)); return s; };
@@ -67,6 +67,7 @@ export function startMock({ site, repoDir, full = 'me/project', port = 8770 }) {
       }
       return json(res, 404, { message: 'Not Found: ' + r });
     }
+    if (p === '/v1/messages' && req.method === 'POST') return claude(req, res, data, log);
     if (p === '/__push') { // simulate someone else committing
       const t = new Map(trees.get(commits.get(head).tree));
       t.set(data.path, putBlob(Buffer.from(data.text)));
@@ -84,4 +85,46 @@ export function startMock({ site, repoDir, full = 'me/project', port = 8770 }) {
     });
   });
   return new Promise(r => server.listen(port, () => r({ server, log, url: `http://localhost:${port}/` })));
+}
+
+// A scripted Claude: edit the main file, compile, commit, then say it is done.
+// Each step answers the tool result of the one before, so the agent loop runs
+// exactly as it would against the API.
+function claude(req, res, data, log) {
+  log.claude.push({ headers: req.headers, body: data });
+  if (req.headers['x-api-key'] !== 'test-key' && req.headers.authorization !== 'Bearer test-key') {
+    res.writeHead(401, { 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }));
+  }
+  const last = data.messages[data.messages.length - 1];
+  const results = Array.isArray(last.content) ? last.content.filter(b => b.type === 'tool_result') : [];
+  const done = new Set(results.map(r => r.tool_use_id));
+  const state = JSON.stringify(data.messages[0].content);
+  const main = /main file: ([^\\]+?)\\n/.exec(state)?.[1];
+  let blocks;
+  if (!results.length) blocks = [
+    { type: 'text', text: 'I will add the word to the **first** paragraph.' },
+    { type: 'tool_use', id: 'tu_edit', name: 'edit_file', input: { path: main, old_text: 'E2EMARKER text', new_text: 'E2EMARKER AGENTWORD text' } },
+  ];
+  else if (done.has('tu_edit')) blocks = [{ type: 'tool_use', id: 'tu_compile', name: 'compile', input: {} }];
+  else if (done.has('tu_compile')) blocks = [{ type: 'tool_use', id: 'tu_commit', name: 'commit', input: { message: 'Add a word, from the assistant', include_pdf: false } }];
+  else blocks = [{ type: 'text', text: `Done. Commit result: ${results[0].content}` }];
+  const stop = blocks.some(b => b.type === 'tool_use') ? 'tool_use' : 'end_turn';
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  const send = (event, d) => res.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...d })}\n\n`);
+  send('message_start', { message: { id: 'msg_' + log.claude.length, type: 'message', role: 'assistant', model: data.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
+  blocks.forEach((b, index) => {
+    if (b.type === 'text') {
+      send('content_block_start', { index, content_block: { type: 'text', text: '' } });
+      for (const piece of b.text.match(/.{1,8}/gs)) send('content_block_delta', { index, delta: { type: 'text_delta', text: piece } });
+    } else {
+      send('content_block_start', { index, content_block: { type: 'tool_use', id: b.id, name: b.name, input: {} } });
+      const j = JSON.stringify(b.input);
+      for (let i = 0; i < j.length; i += 10) send('content_block_delta', { index, delta: { type: 'input_json_delta', partial_json: j.slice(i, i + 10) } });
+    }
+    send('content_block_stop', { index });
+  });
+  send('message_delta', { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 20 } });
+  send('message_stop', {});
+  res.end();
 }

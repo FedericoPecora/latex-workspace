@@ -14,6 +14,7 @@
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; }
 body.dragging { cursor: col-resize; user-select: none; }
+body.dragging-v { cursor: row-resize; user-select: none; }
 button, .button, select, input, textarea { font: inherit; color: inherit; }
 button, .button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
 button:hover, .button:hover { border-color: var(--muted); }
@@ -59,7 +60,7 @@ aside, section { min-width: 0; min-height: 0; display: flex; flex-direction: col
 .binary img { max-width: 100%; background: #fff; }
 
 #pdf { flex: 1; min-height: 0; overflow: auto; background: #6b6b6b; padding: 12px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.pdf-page { background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); flex-shrink: 0; }
+.pdf-page { position: relative; cursor: default; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); flex-shrink: 0; }
 .pdf-page canvas { width: 100%; height: 100%; display: block; }
 #problems { border-top: 1px solid var(--line); background: var(--panel); max-height: 40%; overflow: auto; font-size: 13px; }
 #problems > summary { padding: 4px 8px; cursor: pointer; }
@@ -89,3 +90,39 @@ dialog menu { display: flex; justify-content: flex-end; gap: 8px; padding: 0; ma
 .change { flex-direction: row !important; align-items: center; gap: 8px !important; margin: 0 !important; }
 .change em { color: var(--err); font-family: system-ui; font-style: normal; font-size: 12px; }
 .about { font-size: 12px; color: var(--muted); }
+.sync-mark { position: absolute; border-radius: 3px; background: rgba(255, 200, 0, .35); outline: 2px solid rgba(230, 160, 0, .9); pointer-events: none; animation: syncfade 1.6s ease-out forwards; }
+@keyframes syncfade { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+.pdf-link { position: absolute; display: block; cursor: pointer; border-radius: 2px; }
+.pdf-link:hover { background: rgba(60, 120, 255, .15); outline: 1px solid rgba(60, 120, 255, .5); }
+.hint { color: var(--muted); font-size: 12px; }
+
+/* ---------- assistant ---------- */
+:root { --chat-h: 260px; }
+.splitter-h { height: 5px; cursor: row-resize; background: var(--line); flex-shrink: 0; }
+.splitter-h:hover { background: var(--accent); }
+#assistant { height: var(--chat-h); flex-shrink: 0; display: flex; flex-direction: column; background: var(--bg); }
+#assistant.collapsed { height: auto; }
+#assistant.collapsed #chat-log, #assistant.collapsed #chat-compose, #assistant.collapsed #chat-new, #assistant.collapsed #chat-model { display: none; }
+#assistant.collapsed .toolbar { border-bottom: none; }
+#assistant.busy .toolbar b::after { content: ' · working…'; font-weight: normal; color: var(--accent); }
+button.icon { width: 26px; padding: 1px 0; }
+#chat-log { flex: 1; min-height: 0; overflow: auto; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+#chat-log .msg { max-width: 980px; }
+#chat-log .msg p { margin: 0 0 6px; }
+#chat-log .msg ul { margin: 0 0 6px; padding-left: 20px; }
+#chat-log .msg pre { margin: 4px 0 6px; padding: 6px 8px; background: var(--panel); border-radius: 6px; overflow: auto; max-height: 300px; font-size: 12.5px; }
+#chat-log .msg code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+#chat-log .user { align-self: flex-end; background: color-mix(in srgb, var(--accent) 14%, transparent); padding: 6px 10px; border-radius: 10px; }
+#chat-log .note { color: var(--muted); font-size: 13px; }
+#chat-log .error { color: var(--err); }
+#chat-log .tool { font-size: 12.5px; color: var(--muted); }
+#chat-log .tool summary { cursor: pointer; }
+#chat-log .tool .tname { font-family: ui-monospace, monospace; color: var(--text); }
+#chat-log .tool.running summary::after { content: ' …'; }
+#chat-log .tool.error .tname { color: var(--err); }
+#chat-log .approve { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; }
+#chat-log .approve .actions { display: flex; gap: 8px; }
+#chat-log .approve .ok { color: var(--ok); }
+#chat-log .approve .muted { color: var(--muted); }
+#chat-compose { display: flex; gap: 6px; padding: 6px 10px 8px; border-top: 1px solid var(--line); align-items: flex-end; }
+#chat-compose textarea { flex: 1; resize: none; min-height: 40px; max-height: 160px; }
