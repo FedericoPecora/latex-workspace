@@ -66,7 +66,6 @@ test('a long file with many sections stays within what a Select holds', async ($
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
 
-    expect(await ui.find({ type: 'Select', key: 'group' })).toBeTruthy()
     expect(await ui.find({ type: 'Select', key: 'section' })).toBeTruthy()
     await ui.unmount()
   }

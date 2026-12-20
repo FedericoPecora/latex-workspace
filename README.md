@@ -4,7 +4,7 @@ A Claude Code mod for writing LaTeX with Claude. It adds a **LaTeX** side panel 
 
 - finds the project's main `.tex` file (the one with `\documentclass` and `\begin{document}`);
 - lists the project's source files (`.tex`, `.sty`, `.cls`, `.bib`, `.bst`, and figure sources such as `.dot`, `.fig`, `.pdf_t`, `.tikz`) so you can open and edit them;
-  files over 40,000 characters are edited one part/chapter/section at a time;
+  a file opens whole in a scrollable editor; one over 90,000 characters (more than the panel holds) opens a whole part or chapter at a time, and a part that is itself too long is cut at its sections;
 - recompiles with `latexmk -pdf -shell-escape` after every edit Claude makes to a source file, after every save in the panel, and at the end of each turn if sources changed any other way;
 - keeps `<main>.pdf` built under its default name and shows it in the session's outputs (once per turn, or with **Show PDF**);
 - shows the first LaTeX errors with their line numbers when a build fails;

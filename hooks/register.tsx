@@ -9,8 +9,8 @@ const PANE = 'latex'
 
 // Files the panel lists and whose edits trigger a rebuild.
 const SOURCE = /\.(tex|sty|cls|bib|bst|dot|fig|pdf_t|tikz)$/
-// A file this long is edited one section at a time (an Input holds ~100k).
-const WHOLE_LIMIT = 40000
+// A file longer than this is edited a part at a time (an Input holds ~100k).
+const WHOLE_LIMIT = 90000
 const HEADING = /^\s*\\(part|chapter|section)\*?\s*[[{]/
 // A Select holds at most 64 options.
 const MAX_OPTIONS = 64
@@ -183,47 +183,52 @@ async function build($: EngineInterface, why: 'edit' | 'pane' | 'start' | 'turn'
   }
 }
 
+// The pieces a file too long for one editor is opened in: the preamble and
+// each part or chapter, scrolled freely; a piece still too long is cut at its
+// sections, then at lines.
 function sectionsOf(lines: string[]): OpenFile['sections'] {
-  const heads: number[] = []
-  lines.forEach((l, i) => HEADING.test(l) && heads.push(i))
+  const size = (from: number, to: number) => lines.slice(from, to).join('\n').length
+  const title = (i: number) => (lines[i] ?? '').trim().replace(/\s+/g, ' ').slice(0, 70)
+  const levelAt = (i: number) => LEVEL[HEADING.exec(lines[i] ?? '')?.[1] ?? ''] ?? 9
+  const top: number[] = []
+  lines.forEach((_, i) => levelAt(i) <= 2 && top.push(i))
+  const starts = [0, ...top.filter(i => i > 0)]
   const out: OpenFile['sections'] = []
-  const first = heads[0] ?? lines.length
-  if (first > 0) {
-    out.push({ label: `Preamble (lines 1-${first})`, from: 0, to: first, level: 0 })
-  }
-  heads.forEach((h, k) => {
-    const to = heads[k + 1] ?? lines.length
-    const title = (lines[h] ?? '').trim().replace(/\s+/g, ' ').slice(0, 70)
-    const level = LEVEL[HEADING.exec(lines[h] ?? '')?.[1] ?? 'section'] ?? 3
-    out.push({ label: `L${h + 1}  ${title}`, from: h, to, level })
+  starts.forEach((from, k) => {
+    const to = starts[k + 1] ?? lines.length
+    const name = from === 0 && levelAt(0) > 2 ? 'Preamble' : title(from)
+    // Cut points inside the piece: its sections, then every line.
+    const cuts: number[] = []
+    for (let i = from + 1; i < to; i++) {
+      if (levelAt(i) === 3) {
+        cuts.push(i)
+      }
+    }
+    let at = from
+    while (at < to) {
+      let end = to
+      if (size(at, to) > WHOLE_LIMIT) {
+        const fit = cuts.filter(c => c > at && size(at, c) <= WHOLE_LIMIT).at(-1)
+        end = fit ?? at + 1
+        while (fit === undefined && end < to && size(at, end + 1) <= WHOLE_LIMIT) {
+          end++
+        }
+      }
+      const label = at === from ? name : `${name} (cont., ${title(at)})`
+      out.push({ label: `L${at + 1}-${end}  ${label}`, from: at, to: end, level: 0 })
+      at = end
+    }
   })
 
   return out
 }
 
-type Group = { label: string; from: number; to: number }
+// The pieces around the current one, cut to what a Select holds.
+function piecesNear(sections: OpenFile['sections'], current: number) {
+  const at = Math.max(0, sections.findIndex(x => x.from === current))
+  const start = Math.min(Math.max(0, at - MAX_OPTIONS / 2), Math.max(0, sections.length - MAX_OPTIONS))
 
-// Parts and chapters group the sections; without them (or with too many),
-// runs of sections do.
-function groupsOf(sections: OpenFile['sections'], total: number): Group[] {
-  const top = sections.filter(x => x.level <= 2)
-  const heads: Group[] =
-    top.length >= 2 && top.length <= MAX_OPTIONS
-      ? top.map(x => ({ label: x.label, from: x.from, to: 0 }))
-      : sections
-          .filter((_, i) => i % (MAX_OPTIONS - 4) === 0)
-          .map((x, k) => ({ label: `From ${x.label}`, from: x.from, to: 0 }))
-
-  return heads.map((g, k) => ({ ...g, to: heads[k + 1]?.from ?? total }))
-}
-
-// The sections of the current group, cut to what a Select holds.
-function membersOf(sections: OpenFile['sections'], group: Group, current: number) {
-  const all = sections.filter(x => x.from >= group.from && x.from < group.to)
-  const at = Math.max(0, all.findIndex(x => x.from === current))
-  const start = Math.min(Math.max(0, at - MAX_OPTIONS / 2), Math.max(0, all.length - MAX_OPTIONS))
-
-  return all.slice(start, start + MAX_OPTIONS)
+  return sections.slice(start, start + MAX_OPTIONS)
 }
 
 async function openFile($: EngineInterface, path: string, from?: number) {
@@ -375,8 +380,6 @@ export const register: Register = on => {
       s.phase === 'building' ? 'Building...' :
       s.phase === 'ok' ? `Built: ${s.detail}${time ? ` at ${time}` : ''}` :
       s.phase === 'failed' ? 'Build failed' : 'Not built yet'
-    const groups = o === null || o.isWhole ? [] : groupsOf(o.sections, o.sections.at(-1)?.to ?? o.to)
-    const group = [...groups].reverse().find(g => o !== null && g.from <= o.from)
     const bodyRows = (e.props as { scroll?: { bodyRows?: number } }).scroll?.bodyRows ?? 30
 
     return (
@@ -403,21 +406,12 @@ export const register: Register = on => {
           options={p.files.slice(0, MAX_OPTIONS).map(f => ({ value: f, label: rel(p, f) }))}
           onSelect={value => void openFile($, value)}
         />
-        {o !== null && !o.isWhole && groups.length > 1 && (
-          <Select
-            key="group"
-            label="Part"
-            value={String(group?.from)}
-            options={groups.map(g => ({ value: String(g.from), label: g.label }))}
-            onSelect={value => void openFile($, o.path, Number(value))}
-          />
-        )}
-        {o !== null && !o.isWhole && group !== undefined && (
+        {o !== null && !o.isWhole && (
           <Select
             key="section"
-            label="Section"
+            label="Part"
             value={String(o.from)}
-            options={membersOf(o.sections, group, o.from).map(x => ({ value: String(x.from), label: x.label }))}
+            options={piecesNear(o.sections, o.from).map(x => ({ value: String(x.from), label: x.label }))}
             onSelect={value => void openFile($, o.path, Number(value))}
           />
         )}
