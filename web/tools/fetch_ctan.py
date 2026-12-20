@@ -18,6 +18,7 @@ import re
 import sys
 import tarfile
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 MIRROR = 'https://mirror.ctan.org/systems/texlive/tlnet'
 # What texlive-basic, -recommended and -extra were built from (their .profile files).
@@ -33,7 +34,14 @@ def get(url):
 
 
 def read_tlpdb(mirror):
-    text = lzma.decompress(get(mirror + '/tlpkg/texlive.tlpdb.xz')).decode('utf-8', 'replace')
+    """The package database, and the mirror that served it: mirror.ctan.org sends
+    each request to some mirror, so stay on the first one it picks."""
+    req = urllib.request.Request(mirror + '/tlpkg/texlive.tlpdb.xz', headers={'User-Agent': 'latex-workspace-build'})
+    with urllib.request.urlopen(req, timeout=120) as r:
+        raw, final = r.read(), r.geturl()
+    mirror = final[:-len('/tlpkg/texlive.tlpdb.xz')]
+    print(f'Mirror: {mirror}', file=sys.stderr)
+    text = lzma.decompress(raw).decode('utf-8', 'replace')
     db = {}
     for block in text.split('\n\n'):
         name = re.search(r'^name (\S+)', block, re.M)
@@ -43,7 +51,7 @@ def read_tlpdb(mirror):
             'depends': re.findall(r'^depend (\S+)', block, re.M),
             'runfiles': bool(re.search(r'^runfiles ', block, re.M)),
         }
-    return db
+    return db, mirror
 
 
 def expand(names, db, out, seen):
@@ -71,7 +79,7 @@ def main():
         line = line.split('#', 1)[0].strip()
         if line:
             wanted.append(line)
-    db = read_tlpdb(a.mirror)
+    db, mirror = read_tlpdb(a.mirror)
     unknown = [n for n in wanted if n not in db]
 
     bundled, seen = [], set()
@@ -84,28 +92,40 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     total, added, skipped = 0, [], []
     budget = a.budget_mb * 1e6
-    for pkg in order:
-        if total >= budget:
-            skipped.append(pkg)
-            continue
+    def fetch(pkg):
         try:
-            data = get(f'{a.mirror}/archive/{pkg}.tar.xz')
+            return get(f'{mirror}/archive/{pkg}.tar.xz')
         except Exception as e:  # a package listed without an archive
             print(f'{pkg}: {e}', file=sys.stderr)
-            continue
-        size = 0
-        with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as tar:
-            members = [m for m in tar.getmembers()
-                       if m.isfile() and m.name.startswith(('texmf-dist/', 'tlpkg/tlpobj/'))
-                       and '..' not in m.name.split('/')]
-            if total + sum(m.size for m in members) > budget and added:
-                skipped.append(pkg)
+            return None
+
+    # Download 16 at a time, but add in the listed order, so the budget keeps the first ones.
+    with ThreadPoolExecutor(16) as pool:
+        for start in range(0, len(order), 16):
+            batch = order[start:start + 16]
+            if total >= budget:
+                skipped.extend(batch)
                 continue
-            for m in members:
-                tar.extract(m, a.out, filter='data')
-                size += m.size
-        total += size
-        added.append(pkg)
+            for pkg, data in zip(batch, pool.map(fetch, batch)):
+                if data is None:
+                    continue
+                if total >= budget:
+                    skipped.append(pkg)
+                    continue
+                size = 0
+                with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as tar:
+                    members = [m for m in tar.getmembers()
+                               if m.isfile() and m.name.startswith(('texmf-dist/', 'tlpkg/tlpobj/'))
+                               and '..' not in m.name.split('/')]
+                    if total + sum(m.size for m in members) > budget and added:
+                        skipped.append(pkg)
+                        continue
+                    for m in members:
+                        tar.extract(m, a.out, filter='data')
+                        size += m.size
+                total += size
+                added.append(pkg)
+            print(f'{len(added)} packages, {total / 1e6:.0f} MB', file=sys.stderr, flush=True)
 
     report = [f'CTAN packages added: {len(added)} ({total / 1e6:.0f} MB unpacked)']
     if skipped:
