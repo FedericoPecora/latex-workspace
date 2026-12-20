@@ -20,12 +20,6 @@ export type OpenFile = {
   sections: { label: string; from: number; to: number; level: number }[]
 }
 
-export type Preview = {
-  isOn: boolean
-  page: number
-  pages: number
-}
-
 declare module 'claude-code' {
   interface PluginState {
     'latex-workspace': {
@@ -33,7 +27,6 @@ declare module 'claude-code' {
       project: Shaped<Project | null>
       open: Shaped<OpenFile | null>
       note: string
-      preview: Shaped<Preview>
     }
   }
 }

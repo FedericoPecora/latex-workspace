@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BuildStatus, OpenFile, Preview, Project } from '../types'
+import type { BuildStatus, OpenFile, Project } from '../types'
 
 
 
@@ -20,65 +20,18 @@ const status = atom({ plugin: 'latex-workspace', key: 'status' } as const, { pha
 const project = atom({ plugin: 'latex-workspace', key: 'project' } as const, null as Project | null, { shape: 'project-1' })
 const open = atom({ plugin: 'latex-workspace', key: 'open' } as const, null as OpenFile | null, { shape: 'open-2' })
 const note = atom({ plugin: 'latex-workspace', key: 'note' } as const, '')
-const preview = atom({ plugin: 'latex-workspace', key: 'preview' } as const, { isOn: false, page: 1, pages: 0 } as Preview, { shape: 'preview-1' })
-
-// Rendered pages, by page and the PDF's modification time.
-const pageCache = new Map<string, string>()
-const PAGE_DIR = '/tmp/latex-workspace-pages'
-
-async function pageCount($: EngineInterface, pdf: string): Promise<number> {
-  const info = await $.process.run(['pdfinfo', pdf], { timeoutMs: 20000 })
-  const m = /^Pages:\s+(\d+)/m.exec(info.stdout)
-
-  return m ? Number(m[1]) : 0
-}
-
-// One page as a PNG, base64; undefined when it cannot be drawn.
-async function pagePng($: EngineInterface, pdf: string, page: number): Promise<string | undefined> {
-  const stat = await $.fs.stat(pdf)
-  const key = `${page}:${stat.mtimeMs}`
-  const hit = pageCache.get(key)
-  if (hit !== undefined) {
-    return hit
-  }
-  await $.process.run(['mkdir', '-p', PAGE_DIR], { timeoutMs: 10000 })
-  const out = `${PAGE_DIR}/page-${page}`
-  const ran = await $.process.run(
-    ['pdftoppm', '-f', String(page), '-l', String(page), '-png', '-scale-to-x', '1100', '-scale-to-y', '-1', '-singlefile', pdf, out],
-    { timeoutMs: 60000 },
-  )
-  if (ran.exitCode !== 0) {
-    return undefined
-  }
-  const bytes = await $.fs.read(`${out}.png`, { as: 'bytes' })
-  if (pageCache.size > 40) {
-    pageCache.clear()
-  }
-  pageCache.set(key, bytes.base64)
-
-  return bytes.base64
-}
-
-async function togglePreview($: EngineInterface) {
+// The app's own PDF viewer opens a file Claude sends during a reply: ask for
+// one short reply that sends it.
+async function requestPdf($: EngineInterface) {
   const p = await read($, project)
-  const was = await read($, preview)
-  if (p === null) {
-    return
-  }
-  if (was.isOn) {
-    await update($, preview, v => ({ ...v, isOn: false }))
-    return
-  }
-  if (!(await $.fs.exists(pdfOf(p)))) {
+  if (p === null || !(await $.fs.exists(pdfOf(p)))) {
     await update($, note, () => 'There is no PDF yet: recompile first.')
     return
   }
-  const pages = await pageCount($, pdfOf(p))
-  await update($, preview, v => ({ isOn: true, pages, page: Math.min(Math.max(1, v.page), Math.max(1, pages)) }))
-}
-
-async function turnPage($: EngineInterface, by: number) {
-  await update($, preview, v => ({ ...v, page: Math.min(Math.max(1, v.page + by), Math.max(1, v.pages)) }))
+  await update($, note, () => 'Asked Claude to open the PDF in your outputs.')
+  await $.prompt.submit({
+    text: `[latex-workspace] Show the PDF: call SendUserFile with files ["${pdfOf(p)}"], status "normal", display "render". Reply with one short line, nothing else.`,
+  })
 }
 
 
@@ -233,10 +186,6 @@ async function build($: EngineInterface, why: 'edit' | 'pane' | 'start' | 'turn'
     next = { phase: 'failed', at: await $.clock.now(), detail: `latexmk could not run: ${String(err)}` }
   }
   await update($, status, () => next)
-  if (next.phase === 'ok' && (await $.fs.exists(pdfOf(p)))) {
-    const pages = await pageCount($, pdfOf(p))
-    await update($, preview, v => ({ ...v, pages, page: Math.min(v.page, Math.max(1, pages)) }))
-  }
   isBuilding = false
   if (isPending) {
     isPending = false
@@ -437,7 +386,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Select, Input, Image } = $.ui.resolve(e)
+    const { Box, Text, Button, Select, Input } = $.ui.resolve(e)
     const p = await read($, project)
     const message = await read($, note)
     if (p === null) {
@@ -461,9 +410,6 @@ export const register: Register = on => {
       s.phase === 'building' ? 'Building...' :
       s.phase === 'ok' ? `Built: ${s.detail}${time ? ` at ${time}` : ''}` :
       s.phase === 'failed' ? 'Build failed' : 'Not built yet'
-    const view = await read($, preview)
-    const columns = Math.min(255, Math.max(20, (e.props as { bodyColumns?: number }).bodyColumns ?? 80))
-    const png = view.isOn ? await pagePng($, pdfOf(p), view.page) : undefined
     const bodyRows = (e.props as { scroll?: { bodyRows?: number } }).scroll?.bodyRows ?? 30
 
     return (
@@ -476,24 +422,8 @@ export const register: Register = on => {
             </Text>
           </Box>
           <Button key="build" label="Recompile" hotkey="r" onPress={() => void build($, 'pane')} />
-          <Button key="pdf" label={view.isOn ? 'Hide PDF' : 'Show PDF'} hotkey="p" onPress={() => void togglePreview($)} />
+          <Button key="pdf" label="Show PDF" hotkey="p" onPress={() => void requestPdf($)} />
         </Box>
-        {view.isOn && (
-          <Box flexDirection="column" gap="sm">
-            <Box flexDirection="row" gap="sm">
-              <Button key="prev" label="Previous" hotkey="," onPress={() => void turnPage($, -1)} />
-              <Text>
-                Page {view.page} of {view.pages}
-              </Text>
-              <Button key="next" label="Next" hotkey="." onPress={() => void turnPage($, 1)} />
-            </Box>
-            {png !== undefined ? (
-              <Image key="page" source={{ png }} columns={columns} rows={Math.min(255, Math.round((columns * 1.414) / 2))} alt={`Page ${view.page}`} />
-            ) : (
-              <Text dimColor>This page could not be drawn (is pdftoppm installed?).</Text>
-            )}
-          </Box>
-        )}
         {s.phase === 'failed' && (
           <Box mono>
             <Text color="error">{s.detail}</Text>
