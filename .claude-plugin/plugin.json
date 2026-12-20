@@ -1,0 +1,9 @@
+{
+  "name": "latex-workspace",
+  "version": "0.1.0",
+  "description": "LaTeX side panel: pick and edit project files, recompile on every edit, and show the main PDF.",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "Federico Pecora"
+  }
+}

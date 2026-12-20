@@ -1,0 +1,13 @@
+{
+  "name": "latex-workspace",
+  "owner": {
+    "name": "Federico Pecora"
+  },
+  "plugins": [
+    {
+      "name": "latex-workspace",
+      "source": "./"
+    }
+  ],
+  "description": "LaTeX side panel for Claude Code: edit, recompile and preview."
+}
