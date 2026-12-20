@@ -70,3 +70,34 @@ test('a long file with many sections stays within what a Select holds', async ($
     await ui.unmount()
   }
 })
+
+// A 1x1 PNG.
+const DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+test('Show PDF draws the page in the panel with page buttons', async ($, on) => {
+  on('state.get', (_, e) => {
+    const key = (e as { key: string }).key
+    const seed: Record<string, unknown> = {
+      ...SEED,
+      status: { phase: 'ok', at: 1, detail: '63 pages' },
+      open: null,
+      preview: { isOn: true, page: 2, pages: 63 },
+    }
+    const shapes: Record<string, string> = { ...SHAPES, preview: 'preview-1' }
+    const shape = shapes[key]
+
+    return { value: { value: shape ? { shape, value: seed[key] } : seed[key], version: 1 } }
+  })
+  on('fs.stat', () => ({ value: { kind: 'file', size: 10, mtimeMs: 5, isLink: false } }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.read', () => ({ value: { base64: DOT } }))
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    expect((await ui.find({ type: 'Text', text: /Page 2 of 63/ }))?.text).toBe('Page 2 of 63')
+    expect(await ui.find({ type: 'Image', key: 'page' })).toBeTruthy()
+    expect(await ui.find({ type: 'Button', key: 'next' })).toBeTruthy()
+    await ui.unmount()
+  }
+})
