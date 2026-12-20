@@ -217,9 +217,12 @@ def main():
         data.seek(basic_map['start'])
         merged = data.read(basic_map['end'] - basic_map['start'])
     seen = set()
+    print(f'font maps named by the extra trees: {len(maps)}: {" ".join(maps[:40])}', file=sys.stderr)
     for m in maps:
         hit = index.get(m)
         rel = hit if isinstance(hit, str) else (next((p for p in hit if p.startswith('fonts/map/')), hit[0]) if hit else None)
+        if not rel:
+            print(f'font map {m}: not in the tree', file=sys.stderr)
         if rel and rel not in seen:
             seen.add(rel)
             merged += b'\n% ' + m.encode() + b'\n' + open(os.path.join(tl, 'f', rel), 'rb').read()

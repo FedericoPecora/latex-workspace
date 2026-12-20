@@ -17,8 +17,8 @@ newtx
 newpx
 stix2-otf
 stix2-type1
-sourcesanspro
-sourceserifpro
+sourcesans
+sourceserif
 sourcecodepro
 inconsolata
 roboto
@@ -43,3 +43,6 @@ collection-games
 collection-humanities
 collection-publishers
 collection-langeuropean
+
+# Whatever room is left: the rest of the extra fonts, in TeX Live's order
+collection-fontsextra
