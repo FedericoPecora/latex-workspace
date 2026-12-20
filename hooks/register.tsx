@@ -343,8 +343,14 @@ async function save($: EngineInterface) {
   void build($, 'pane')
 }
 
+// The folder the chat is in, then the one above it: in a cloud session the
+// chat can sit in one repository while the document is in another beside it.
 async function start($: EngineInterface, cwd: string) {
-  const p = await findProject($, cwd)
+  const parent = cwd.slice(0, cwd.lastIndexOf('/')) || '/'
+  let p = await findProject($, cwd)
+  if (p === null && parent !== cwd && parent !== '/') {
+    p = await findProject($, parent)
+  }
   await update($, project, () => p)
   if (p === null) {
     return
@@ -433,16 +439,23 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Select, Input, Image } = $.ui.resolve(e)
     const p = await read($, project)
+    const message = await read($, note)
     if (p === null) {
       return (
         <Box flexDirection="column">
           <Text dimColor>No main .tex file (one with \documentclass and \begin{'{document}'}) found here.</Text>
+          <Button key="rescan" label="Scan again" onPress={async () => {
+            await start($, await $.session.cwd())
+            if ((await read($, project)) === null) {
+              await update($, note, () => 'Still no main .tex file.')
+            }
+          }} />
+          {message !== '' && <Text dimColor>{message}</Text>}
         </Box>
       )
     }
     const s = await read($, status)
     const o = await read($, open)
-    const message = await read($, note)
     const time = s.at > 0 ? new Date(s.at).toLocaleTimeString() : ''
     const label =
       s.phase === 'building' ? 'Building...' :
