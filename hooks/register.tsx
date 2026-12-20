@@ -44,6 +44,35 @@ let generation = 0
 
 const rel = (p: Project, path: string) =>
   path.startsWith(p.dir + '/') ? path.slice(p.dir.length + 1) : path
+// The opening the main file and the PDFs beside it share (case aside), up to a - or _,
+// so a chooser entry can show what tells them apart.
+function sharedStart(p: Project): string {
+  const beside = (f: string) => f.slice(0, f.lastIndexOf('/')) === p.dir
+  const names = [p.main, ...p.files.filter(f => f.endsWith('.pdf') && beside(f))].map(f => (f.split('/').pop() ?? '').toLowerCase())
+  if (names.length < 2) {
+    return ''
+  }
+  let n = 0
+  while (names.every(x => x[n] !== undefined && x[n] === names[0]?.[n])) {
+    n++
+  }
+  const cut = Math.max(names[0]?.lastIndexOf('-', n - 1) ?? -1, names[0]?.lastIndexOf('_', n - 1) ?? -1)
+
+  return cut >= 7 ? (names[0] ?? '').slice(0, cut + 1) : ''
+}
+
+// A chooser entry: what the file is, then the part of its name that tells it
+// apart (the dropdown shows about 30 characters).
+function labelOf(p: Project, f: string, start: string): string {
+  const name = rel(p, f)
+  const base = name.split('/').pop() ?? name
+  const dir = name.slice(0, name.length - base.length)
+  const shown = start !== '' && base.toLowerCase().startsWith(start) ? `${dir}...${base.slice(start.length)}` : name
+  const kind = f.endsWith('.pdf') ? (f === pdfOf(p) ? 'Built PDF: ' : 'PDF: ') : f === p.main ? 'Main: ' : ''
+
+  return kind + shown
+}
+
 const pdfOf = (p: Project) => p.main.replace(/\.tex$/, '.pdf')
 
 async function findProject($: EngineInterface, cwd: string): Promise<Project | null> {
@@ -79,8 +108,11 @@ async function listFiles($: EngineInterface, dir: string, main: string): Promise
     .filter((f: string) => (SOURCE.test(f) || f.endsWith('.pdf')) && f !== main && f !== mainPdf)
     .sort((a: string, b: string) => a.split('/').length - b.split('/').length || a.localeCompare(b))
 
-  // The main file and its PDF first (the PDF even before its first build).
-  return [main, mainPdf, ...files]
+  // Sources first, the main file leading; then the PDFs, the main one leading
+  // (listed even before its first build).
+  const isPdf = (f: string) => f.endsWith('.pdf')
+
+  return [main, ...files.filter(f => !isPdf(f)), mainPdf, ...files.filter(isPdf)]
 }
 
 // Keep the built PDF out of `git status` locally, without touching the repo.
@@ -406,6 +438,7 @@ export const register: Register = on => {
     }
     const s = await read($, status)
     const o = await read($, open)
+    const shared = sharedStart(p)
     const time = s.at > 0 ? new Date(s.at).toLocaleTimeString() : ''
     const label =
       s.phase === 'building' ? 'Building...' :
@@ -433,7 +466,7 @@ export const register: Register = on => {
           key="file"
           label="File"
           value={o?.path}
-          options={p.files.slice(0, MAX_OPTIONS).map(f => ({ value: f, label: f.endsWith('.pdf') ? `${rel(p, f)}  (PDF, opens the viewer)` : rel(p, f) }))}
+          options={p.files.slice(0, MAX_OPTIONS).map(f => ({ value: f, label: labelOf(p, f, shared) }))}
           onSelect={value => void (value.endsWith('.pdf') ? requestPdf($, value) : openFile($, value))}
         />
         {o !== null && !o.isWhole && (
