@@ -12,10 +12,13 @@ const SOURCE = /\.(tex|sty|cls|bib|bst|dot|fig|pdf_t|tikz)$/
 // A file this long is edited one section at a time (an Input holds ~100k).
 const WHOLE_LIMIT = 40000
 const HEADING = /^\s*\\(part|chapter|section)\*?\s*[[{]/
+// A Select holds at most 64 options.
+const MAX_OPTIONS = 64
+const LEVEL: Record<string, number> = { part: 1, chapter: 2, section: 3 }
 
 const status = atom({ plugin: 'latex-workspace', key: 'status' } as const, { phase: 'idle', at: 0, detail: '' } as BuildStatus, { shape: 'status-1' })
 const project = atom({ plugin: 'latex-workspace', key: 'project' } as const, null as Project | null, { shape: 'project-1' })
-const open = atom({ plugin: 'latex-workspace', key: 'open' } as const, null as OpenFile | null, { shape: 'open-1' })
+const open = atom({ plugin: 'latex-workspace', key: 'open' } as const, null as OpenFile | null, { shape: 'open-2' })
 const note = atom({ plugin: 'latex-workspace', key: 'note' } as const, '')
 
 
@@ -186,15 +189,41 @@ function sectionsOf(lines: string[]): OpenFile['sections'] {
   const out: OpenFile['sections'] = []
   const first = heads[0] ?? lines.length
   if (first > 0) {
-    out.push({ label: `Preamble (lines 1-${first})`, from: 0, to: first })
+    out.push({ label: `Preamble (lines 1-${first})`, from: 0, to: first, level: 0 })
   }
   heads.forEach((h, k) => {
     const to = heads[k + 1] ?? lines.length
     const title = (lines[h] ?? '').trim().replace(/\s+/g, ' ').slice(0, 70)
-    out.push({ label: `L${h + 1}  ${title}`, from: h, to })
+    const level = LEVEL[HEADING.exec(lines[h] ?? '')?.[1] ?? 'section'] ?? 3
+    out.push({ label: `L${h + 1}  ${title}`, from: h, to, level })
   })
 
   return out
+}
+
+type Group = { label: string; from: number; to: number }
+
+// Parts and chapters group the sections; without them (or with too many),
+// runs of sections do.
+function groupsOf(sections: OpenFile['sections'], total: number): Group[] {
+  const top = sections.filter(x => x.level <= 2)
+  const heads: Group[] =
+    top.length >= 2 && top.length <= MAX_OPTIONS
+      ? top.map(x => ({ label: x.label, from: x.from, to: 0 }))
+      : sections
+          .filter((_, i) => i % (MAX_OPTIONS - 4) === 0)
+          .map((x, k) => ({ label: `From ${x.label}`, from: x.from, to: 0 }))
+
+  return heads.map((g, k) => ({ ...g, to: heads[k + 1]?.from ?? total }))
+}
+
+// The sections of the current group, cut to what a Select holds.
+function membersOf(sections: OpenFile['sections'], group: Group, current: number) {
+  const all = sections.filter(x => x.from >= group.from && x.from < group.to)
+  const at = Math.max(0, all.findIndex(x => x.from === current))
+  const start = Math.min(Math.max(0, at - MAX_OPTIONS / 2), Math.max(0, all.length - MAX_OPTIONS))
+
+  return all.slice(start, start + MAX_OPTIONS)
 }
 
 async function openFile($: EngineInterface, path: string, from?: number) {
@@ -346,6 +375,8 @@ export const register: Register = on => {
       s.phase === 'building' ? 'Building...' :
       s.phase === 'ok' ? `Built: ${s.detail}${time ? ` at ${time}` : ''}` :
       s.phase === 'failed' ? 'Build failed' : 'Not built yet'
+    const groups = o === null || o.isWhole ? [] : groupsOf(o.sections, o.sections.at(-1)?.to ?? o.to)
+    const group = [...groups].reverse().find(g => o !== null && g.from <= o.from)
     const bodyRows = (e.props as { scroll?: { bodyRows?: number } }).scroll?.bodyRows ?? 30
 
     return (
@@ -369,15 +400,24 @@ export const register: Register = on => {
           key="file"
           label="File"
           value={o?.path}
-          options={p.files.map(f => ({ value: f, label: rel(p, f) }))}
+          options={p.files.slice(0, MAX_OPTIONS).map(f => ({ value: f, label: rel(p, f) }))}
           onSelect={value => void openFile($, value)}
         />
-        {o !== null && !o.isWhole && (
+        {o !== null && !o.isWhole && groups.length > 1 && (
+          <Select
+            key="group"
+            label="Part"
+            value={String(group?.from)}
+            options={groups.map(g => ({ value: String(g.from), label: g.label }))}
+            onSelect={value => void openFile($, o.path, Number(value))}
+          />
+        )}
+        {o !== null && !o.isWhole && group !== undefined && (
           <Select
             key="section"
             label="Section"
             value={String(o.from)}
-            options={o.sections.map(x => ({ value: String(x.from), label: x.label }))}
+            options={membersOf(o.sections, group, o.from).map(x => ({ value: String(x.from), label: x.label }))}
             onSelect={value => void openFile($, o.path, Number(value))}
           />
         )}

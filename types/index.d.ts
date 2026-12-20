@@ -17,7 +17,7 @@ export type OpenFile = {
   to: number
   text: string
   isWhole: boolean
-  sections: { label: string; from: number; to: number }[]
+  sections: { label: string; from: number; to: number; level: number }[]
 }
 
 declare module 'claude-code' {
