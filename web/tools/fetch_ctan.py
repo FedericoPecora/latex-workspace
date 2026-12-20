@@ -123,9 +123,20 @@ def main():
                     continue
                 size = 0
                 with tarfile.open(fileobj=io.BytesIO(data), mode='r:xz') as tar:
-                    members = [m for m in tar.getmembers()
-                               if m.isfile() and m.name.startswith(('texmf-dist/', 'tlpkg/tlpobj/'))
-                               and '..' not in m.name.split('/')]
+                    members = []
+                    for m in tar.getmembers():
+                        if not m.isfile() or '..' in m.name.split('/'):
+                            continue
+                        # Most packages are relocatable: their archive holds tex/, fonts/, ...
+                        # at the top, which TeX Live installs under texmf-dist/.
+                        if m.name.startswith('tlpkg/'):
+                            if not m.name.startswith('tlpkg/tlpobj/'):
+                                continue
+                        elif not m.name.startswith('texmf-dist/'):
+                            if m.name.startswith(('bin/', 'readme', 'texmf-')):
+                                continue
+                            m.name = 'texmf-dist/' + m.name
+                        members.append(m)
                     if total + sum(m.size for m in members) > budget and added:
                         skipped.append(pkg)
                         continue
