@@ -36,9 +36,16 @@ def get(url):
 def read_tlpdb(mirror):
     """The package database, and the mirror that served it: mirror.ctan.org sends
     each request to some mirror, so stay on the first one it picks."""
-    req = urllib.request.Request(mirror + '/tlpkg/texlive.tlpdb.xz', headers={'User-Agent': 'latex-workspace-build'})
-    with urllib.request.urlopen(req, timeout=120) as r:
-        raw, final = r.read(), r.geturl()
+    for attempt in range(6):  # a mirror can be down or misconfigured; ask again for another
+        try:
+            req = urllib.request.Request(mirror + '/tlpkg/texlive.tlpdb.xz', headers={'User-Agent': 'latex-workspace-build'})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                raw, final = r.read(), r.geturl()
+            break
+        except Exception as e:
+            print(f'Mirror failed ({e}); trying another', file=sys.stderr)
+            if attempt == 5:
+                raise
     mirror = final[:-len('/tlpkg/texlive.tlpdb.xz')]
     print(f'Mirror: {mirror}', file=sys.stderr)
     text = lzma.decompress(raw).decode('utf-8', 'replace')
@@ -93,11 +100,13 @@ def main():
     total, added, skipped = 0, [], []
     budget = a.budget_mb * 1e6
     def fetch(pkg):
-        try:
-            return get(f'{mirror}/archive/{pkg}.tar.xz')
-        except Exception as e:  # a package listed without an archive
-            print(f'{pkg}: {e}', file=sys.stderr)
-            return None
+        for base in (mirror, a.mirror, a.mirror):  # the chosen mirror, then whichever others CTAN picks
+            try:
+                return get(f'{base}/archive/{pkg}.tar.xz')
+            except Exception as e:
+                err = e
+        print(f'{pkg}: {err}', file=sys.stderr)  # e.g. a package listed without an archive
+        return None
 
     # Download 16 at a time, but add in the listed order, so the budget keeps the first ones.
     with ThreadPoolExecutor(16) as pool:
