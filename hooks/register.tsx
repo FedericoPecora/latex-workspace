@@ -22,15 +22,14 @@ const open = atom({ plugin: 'latex-workspace', key: 'open' } as const, null as O
 const note = atom({ plugin: 'latex-workspace', key: 'note' } as const, '')
 // The app's own PDF viewer opens a file Claude sends during a reply: ask for
 // one short reply that sends it.
-async function requestPdf($: EngineInterface) {
-  const p = await read($, project)
-  if (p === null || !(await $.fs.exists(pdfOf(p)))) {
+async function requestPdf($: EngineInterface, pdf: string) {
+  if (!(await $.fs.exists(pdf))) {
     await update($, note, () => 'There is no PDF yet: recompile first.')
     return
   }
-  await update($, note, () => 'Asked Claude to open the PDF in your outputs.')
+  await update($, note, () => `Asked Claude to open ${pdf.split('/').pop()} in the PDF viewer.`)
   await $.prompt.submit({
-    text: `[latex-workspace] Show the PDF: call SendUserFile with files ["${pdfOf(p)}"], status "normal", display "render". Reply with one short line, nothing else.`,
+    text: `[latex-workspace] Show this PDF: call SendUserFile with files ["${pdf}"], status "normal", display "render". Reply with one short line, nothing else.`,
   })
 }
 
@@ -70,16 +69,18 @@ async function findProject($: EngineInterface, cwd: string): Promise<Project | n
 }
 
 async function listFiles($: EngineInterface, dir: string, main: string): Promise<string[]> {
+  const mainPdf = main.replace(/\.tex$/, '.pdf')
   const found = await $.process.run(
     ['find', dir, '-maxdepth', '3', '-type', 'f', '-not', '-path', '*/.git/*'],
     { timeoutMs: 20000 },
   )
   const files = found.stdout
     .split('\n')
-    .filter((f: string) => SOURCE.test(f) && f !== main)
+    .filter((f: string) => (SOURCE.test(f) || f.endsWith('.pdf')) && f !== main && f !== mainPdf)
     .sort((a: string, b: string) => a.split('/').length - b.split('/').length || a.localeCompare(b))
 
-  return [main, ...files]
+  // The main file and its PDF first (the PDF even before its first build).
+  return [main, mainPdf, ...files]
 }
 
 // Keep the built PDF out of `git status` locally, without touching the repo.
@@ -99,7 +100,7 @@ async function excludeOutput($: EngineInterface, p: Project) {
 
 async function newestSource($: EngineInterface, p: Project): Promise<number> {
   let newest = 0
-  for (const f of p.files) {
+  for (const f of p.files.filter(x => SOURCE.test(x))) {
     if (await $.fs.exists(f)) {
       newest = Math.max(newest, (await $.fs.stat(f)).mtimeMs)
     }
@@ -422,7 +423,6 @@ export const register: Register = on => {
             </Text>
           </Box>
           <Button key="build" label="Recompile" hotkey="r" onPress={() => void build($, 'pane')} />
-          <Button key="pdf" label="Show PDF" hotkey="p" onPress={() => void requestPdf($)} />
         </Box>
         {s.phase === 'failed' && (
           <Box mono>
@@ -433,8 +433,8 @@ export const register: Register = on => {
           key="file"
           label="File"
           value={o?.path}
-          options={p.files.slice(0, MAX_OPTIONS).map(f => ({ value: f, label: rel(p, f) }))}
-          onSelect={value => void openFile($, value)}
+          options={p.files.slice(0, MAX_OPTIONS).map(f => ({ value: f, label: f.endsWith('.pdf') ? `${rel(p, f)}  (PDF, opens the viewer)` : rel(p, f) }))}
+          onSelect={value => void (value.endsWith('.pdf') ? requestPdf($, value) : openFile($, value))}
         />
         {o !== null && !o.isWhole && (
           <Select
