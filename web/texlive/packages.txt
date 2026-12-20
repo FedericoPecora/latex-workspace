@@ -6,35 +6,23 @@
 # order until the budget in .github/workflows/pages.yml is used; the build's
 # summary lists any left out. Push a change here and the site rebuilds.
 
-# Popular fonts (all of collection-fontsextra is too big for the site)
+# Small, popular font packages (Type 1 fonts for pdfLaTeX)
 fourier
 fontawesome
 fontawesome5
 libertine
-libertinus
-libertinus-fonts
 newtx
 newpx
-stix2-otf
-stix2-type1
-sourcesans
-sourceserif
-sourcecodepro
-inconsolata
-roboto
-opensans
-ebgaramond
-cabin
-lato
-fira
-cm-unicode
-mathpazo
 mathdesign
 kpfonts
+mathpazo
 fontaxes
 mweights
+inconsolata
+sourcecodepro
+cabin
 
-# Whole collections
+# Whole collections of mostly small packages
 collection-mathscience
 collection-pictures
 collection-plaingeneric
@@ -43,6 +31,20 @@ collection-games
 collection-humanities
 collection-publishers
 collection-langeuropean
+
+# Larger font families (many ship OpenType files for XeLaTeX and LuaLaTeX too)
+libertinus
+libertinus-fonts
+stix2-type1
+stix2-otf
+sourcesans
+sourceserif
+ebgaramond
+lato
+roboto
+opensans
+fira
+cm-unicode
 
 # Whatever room is left: the rest of the extra fonts, in TeX Live's order
 collection-fontsextra
